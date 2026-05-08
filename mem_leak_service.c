@@ -17,8 +17,8 @@
 #include <sys/sysinfo.h>
 
 /* 配置参数 */
-#define CHUNK_SIZE      (8 * 1024 * 1024)   /* 每次泄漏 8MB */
-#define LEAK_INTERVAL   3                    /* 每 3 秒泄漏一次 */
+#define CHUNK_SIZE      (128 * 1024 * 1024)  /* 每次泄漏 128MB (适配 500GB 大内存服务器) */
+#define LEAK_INTERVAL   2                    /* 每 2 秒泄漏一次 */
 #define LOG_INTERVAL    5                    /* 每 5 次泄漏打印一次日志 */
 
 /* 模拟 session 链表节点 - 只 malloc 不 free */
@@ -55,6 +55,13 @@ int main(void) {
     signal(SIGTERM, sig_handler);
     signal(SIGINT, sig_handler);
 
+    /* 降低 OOM Killer 优先级，防止在内核模块触发 Panic 前被提前杀掉 */
+    FILE *oom_f = fopen("/proc/self/oom_score_adj", "w");
+    if (oom_f) {
+        fprintf(oom_f, "-1000");
+        fclose(oom_f);
+    }
+
     now = time(NULL);
     strftime(timebuf, sizeof(timebuf), "%Y-%m-%d %H:%M:%S", localtime(&now));
     printf("[%s] session-cache-service 启动 (PID: %d)\n", timebuf, getpid());
@@ -88,7 +95,7 @@ int main(void) {
             now = time(NULL);
             strftime(timebuf, sizeof(timebuf), "%H:%M:%S", localtime(&now));
             printf("[%s] 业务正常 | 活跃会话: %d | 缓存占用: ~%d MB\n",
-                   timebuf, session_count, session_count * 8);
+                   timebuf, session_count, session_count * (int)(CHUNK_SIZE / (1024 * 1024)));
             print_meminfo();
         }
 
@@ -96,6 +103,6 @@ int main(void) {
     }
 
     printf("[EXIT] session-cache-service 退出，累计泄漏: %d MB\n",
-           session_count * 8);
+           session_count * (int)(CHUNK_SIZE / (1024 * 1024)));
     return 1;
 }

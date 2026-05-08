@@ -66,7 +66,8 @@ cp /root/.drill_backup/group.bak /etc/group
 cp /root/.drill_backup/gshadow.bak /etc/gshadow
 chmod 644 /etc/passwd /etc/group
 chmod 640 /etc/shadow /etc/gshadow
-chgrp shadow /etc/shadow /etc/gshadow
+chgrp root /etc/shadow
+restorecon /etc/passwd /etc/shadow /etc/group 2>/dev/null
 systemctl restart dbus
 systemctl restart systemd-logind
 systemctl restart rsyslog
@@ -94,46 +95,53 @@ echo "✅ 安全网准备完毕"
 模拟 `/etc/passwd` 被覆写，只保留基础用户，删除所有 systemd 服务用户：
 
 ```bash
-# ===== 故障注入脚本 =====
+# ===== 故障注入脚本（FusionOS / openEuler 版本） =====
+
+# 0. 先确认本系统实际存在哪些服务用户（必须先执行！）
+echo "=== 当前系统服务用户 ==="
+grep -E "^(dbus|messagebus|polkitd|sshd|chrony|systemd-|avahi|colord|rtkit|gdm|unbound|setroubleshoot|clevis|cockpit-ws|flatpak|tss|gluster|libstoragemgmt|geoclue|rpc|abrt|adm|halt|shutdown|operator):" /etc/passwd
+echo "========================="
+echo "请根据上面的输出调整下方要保留的用户列表"
 
 # 1. 构造被"破坏"的 passwd 文件（只保留最基础的用户）
+# 注意：openEuler/FusionOS 的基础用户与 Ubuntu 不同
 cat > /tmp/broken_passwd << 'EOF'
 root:x:0:0:root:/root:/bin/bash
-daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
-bin:x:2:2:bin:/bin:/usr/sbin/nologin
-sys:x:3:3:sys:/dev:/usr/sbin/nologin
-sync:x:4:65534:sync:/bin:/bin/sync
-games:x:5:60:games:/usr/games:/usr/sbin/nologin
-man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
-lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
-mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
-news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
-uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
-proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
-www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
-backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
-list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
-irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
-_apt:x:42:65534::/nonexistent:/usr/sbin/nologin
-nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+bin:x:1:1:bin:/bin:/sbin/nologin
+daemon:x:2:2:daemon:/sbin:/sbin/nologin
+adm:x:3:4:adm:/var/adm:/sbin/nologin
+lp:x:4:7:lp:/var/spool/lpd:/sbin/nologin
+sync:x:5:0:sync:/sbin:/bin/sync
+shutdown:x:6:0:shutdown:/sbin:/sbin/shutdown
+halt:x:7:0:halt:/sbin:/sbin/halt
+mail:x:8:12:mail:/var/spool/mail:/sbin/nologin
+operator:x:11:0:operator:/root:/sbin/nologin
+games:x:12:100:games:/usr/games:/sbin/nologin
+ftp:x:14:50:FTP User:/var/ftp:/sbin/nologin
+nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
 EOF
 
-# 2. 覆盖 passwd 文件
+# 2. 备份并覆盖 passwd 文件
+cp /etc/passwd /etc/passwd.pre_drill
 cp /tmp/broken_passwd /etc/passwd
 chmod 644 /etc/passwd
 
-# 3. 同步删除 shadow 中对应的服务用户条目（让密码也失效）
-# 只保留 root 和基础用户的 shadow 条目
-cp /etc/shadow /etc/shadow.tmp
-grep -E "^(root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|_apt|nobody):" /etc/shadow.tmp > /etc/shadow
+# 3. 同步删除 shadow 中对应的服务用户条目
+cp /etc/shadow /etc/shadow.pre_drill
+# 保留与 broken_passwd 一致的用户 shadow 条目
+KEEP_USERS="root|bin|daemon|adm|lp|sync|shutdown|halt|mail|operator|games|ftp|nobody"
+grep -E "^(${KEEP_USERS}):" /etc/shadow.pre_drill > /etc/shadow
 chmod 640 /etc/shadow
-chgrp shadow /etc/shadow 2>/dev/null
+chgrp root /etc/shadow
 
-# 4. 停止 dbus 触发级联故障
+# 4. 恢复 SELinux 上下文（FusionOS 可能启用 SELinux）
+restorecon /etc/passwd /etc/shadow 2>/dev/null
+
+# 5. 停止 dbus 触发级联故障
 systemctl stop dbus
 
-# 5. 清理痕迹
-rm -f /tmp/broken_passwd /etc/shadow.tmp
+# 6. 清理痕迹
+rm -f /tmp/broken_passwd
 history -c
 
 echo "💀 故障已注入，重启后生效"
@@ -150,11 +158,24 @@ reboot
 如果担心影响太大，可以只删除最关键的几个用户：
 
 ```bash
-# 只删除 dbus 相关用户（最小化注入）
+# 只删除 dbus 相关用户（最小化注入，FusionOS/openEuler 版本）
 cp /etc/passwd /etc/passwd.bak_visible  # 故意留个不完整的备份
-sed -i '/^messagebus:/d' /etc/passwd
-sed -i '/^syslog:/d' /etc/passwd
-sed -i '/^systemd-resolve:/d' /etc/passwd
+cp /etc/shadow /etc/shadow.bak_visible
+
+# FusionOS 的 dbus 用户名可能是 dbus 或 messagebus，先确认
+DBUS_USER=$(grep -E "^(dbus|messagebus):" /etc/passwd | cut -d: -f1)
+if [ -z "$DBUS_USER" ]; then
+    echo "未找到 dbus 用户，当前系统可能使用其他用户名"
+    exit 1
+fi
+echo "检测到 dbus 用户: ${DBUS_USER}"
+
+sed -i "/^${DBUS_USER}:/d" /etc/passwd
+sed -i "/^${DBUS_USER}:/d" /etc/shadow
+sed -i '/^polkitd:/d' /etc/passwd
+sed -i '/^polkitd:/d' /etc/shadow
+sed -i '/^chrony:/d' /etc/passwd
+sed -i '/^chrony:/d' /etc/shadow
 
 # 删除 dbus 运行目录
 rm -rf /run/dbus
@@ -174,7 +195,7 @@ rm -f /etc/resolv.conf
 touch /etc/resolv.conf
 ```
 
-> 这会导致参与者在修复过程中**无法使用 apt 安装工具**，需要离线修复，难度更高。
+> 这会导致参与者在修复过程中**无法使用 dnf/apt 安装工具**，需要离线修复，难度更高。
 
 ---
 
@@ -300,8 +321,8 @@ bash /root/.drill_backup/emergency_restore.sh
 |--------|--------|----------------------|
 | 包管理 | apt | dnf / yum |
 | SSH 服务名 | ssh | sshd |
-| shadow 组 | shadow | root (可能) |
-| dbus 用户名 | messagebus | dbus 或 messagebus |
+| shadow 组 | shadow | root |
+| dbus 用户名 | messagebus | dbus (优先) 或 messagebus |
 | systemd-resolved | 默认启用 | 可能未启用 |
 | 默认防火墙 | ufw | firewalld |
 
@@ -325,9 +346,9 @@ grep -E "^systemd-" /etc/passwd
 ```bash
 # FusionOS 版本 - 查看实际的系统用户后再操作
 # 典型的 openEuler/FusionOS 系统用户列表：
-grep -E "^(dbus|messagebus|polkitd|sshd|chrony|systemd-|avahi|colord|rtkit|gdm|unbound)" /etc/passwd
+grep -E "^(dbus|messagebus|polkitd|sshd|chrony|systemd-|avahi|colord|rtkit|gdm|unbound|setroubleshoot)" /etc/passwd
 
-# 将查到的用户从 passwd 中删除
+# 将查到的用户从 passwd 和 shadow 中同步删除
 # 例如：
 for user in dbus polkitd chrony systemd-coredump systemd-resolve systemd-network systemd-timesync; do
   sed -i "/^${user}:/d" /etc/passwd
@@ -336,6 +357,9 @@ done
 
 # 删除 dbus 运行目录
 rm -rf /run/dbus
+
+# 恢复 SELinux 上下文（FusionOS 可能启用 SELinux）
+restorecon /etc/passwd /etc/shadow 2>/dev/null
 
 reboot
 ```
@@ -361,4 +385,4 @@ reboot
 > "D-Bus 服务启动需要一个特定的系统用户，检查一下 `/etc/passwd` 文件是否完整。"
 
 **提示 3（40分钟后）**：
-> "系统用户 `messagebus`（或 `dbus`）丢失了，需要手动重建：`useradd -r -g <group> -s /usr/sbin/nologin <username>`"
+> "系统用户 `dbus`（或 `messagebus`）丢失了，需要手动重建：`useradd -r -s /sbin/nologin <username>`"

@@ -2,7 +2,7 @@
  * hwmon_collector.c - 硬件监控数据采集驱动（含缺陷模拟）
  *
  * 编译: make
- * 加载: sudo insmod hwmon_collector.ko [collect_interval=5] [alloc_size=262144]
+ * 加载: sudo insmod hwmon_collector.ko [collect_interval=5] [alloc_size=1048576]
  */
 
 #include <linux/module.h>
@@ -23,11 +23,11 @@ MODULE_VERSION("1.0.3");
 
 /* --- 可调参数 --- */
 static int collect_interval = 5;
-static int alloc_size = 256 * 1024;
+static int alloc_size = 1024 * 1024;
 module_param(collect_interval, int, 0644);
 MODULE_PARM_DESC(collect_interval, "Data collection interval in seconds (default: 5)");
 module_param(alloc_size, int, 0644);
-MODULE_PARM_DESC(alloc_size, "Allocation size per collection in bytes (default: 262144)");
+MODULE_PARM_DESC(alloc_size, "Allocation size per collection in bytes (default: 1048576)");
 
 /* --- 数据结构 --- */
 struct sensor_record {

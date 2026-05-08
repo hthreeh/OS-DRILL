@@ -3,7 +3,9 @@
 > **场景**：用户态内存泄漏 + 内核态 slab 泄漏 + 空指针解引用，三重故障叠加导致系统宕机
 > **难度**：⭐⭐⭐⭐⭐ (高)
 > **预计排查时间**：60-120 分钟
-> **目标系统**：FusionOS 测试服务器
+> **目标系统**：FusionOS 测试服务器（500GB 内存，内核 5.10 分支）
+>
+> **500GB 大内存服务器时序参考**：用户态泄漏 128MB/2s ≈ 64MB/s，填满 30%(~144GB) 约 38 分钟，填满 60%(~288GB) 约 77 分钟。`inject_fault.sh` 会自动计算延迟。建议先用 `--fast` 模式调试确认流程无误。
 
 ---
 
@@ -12,27 +14,33 @@
 ```
 用户态: session-cache-service          内核态: hwmon_collector.ko
         │                                      │
-        │ 每3秒 malloc 8MB (不 free)            │ 每3秒 kmalloc 512KB (不 kfree)
+        │ 每2秒 malloc 128MB (不 free)          │ 每1秒 kmalloc 1MB (不 kfree)
         │ 占用用户态物理内存                     │ 占用内核 slab 内存
         ▼                                      ▼
     ┌──────────────────────────────────────────────┐
-    │           系统总内存逐渐耗尽                    │
+    │           系统总内存逐渐耗尽 (500GB 服务器)     │
     └──────────────────┬───────────────────────────┘
                        │
            ┌───────────┼───────────┐
            ▼                       ▼
     OOM Killer 出动              内核模块 kmalloc 返回 NULL
-    杀掉用户态进程                但代码未检查返回值
+    (泄漏进程受 oom_score_adj     但代码未检查返回值
+     保护，优先杀其他进程)              │
+           │                       ▼
+           │               memset(NULL, ...)
            │                       │
            │                       ▼
-           │               memset(NULL, ...) 
+           │                    Oops (空指针解引用)
            │                       │
+           │              ┌────────┴────────┐
+           │              │ panic_on_oops=1 │ ← inject_fault.sh 自动设置
+           │              └────────┬────────┘
            │                       ▼
            │              ★ Kernel Panic ★
-           │              空指针解引用(Oops)
-           ▼                       │
-    系统日志中留下                  ▼
-    OOM 记录(误导项)         系统宕机，生成 vmcore
+           │                       │
+           ▼                       ▼
+    系统日志中留下            kdump 捕获 vmcore
+    OOM 记录(误导项)         系统宕机后自动重启
 ```
 
 **复杂度体现**：
@@ -103,6 +111,7 @@ systemctl status kdump
 ```bash
 # 创建工作目录
 sudo mkdir -p /opt/drill2
+# 源代码文件位于仓库根目录，直接拷贝
 sudo cp mem_leak_service.c hwmon_collector.c Makefile inject_fault.sh /opt/drill2/
 cd /opt/drill2
 
@@ -141,7 +150,7 @@ sudo bash /opt/drill2/inject_fault.sh
 sudo bash /opt/drill2/inject_fault.sh --fast
 ```
 
-> 脚本会自动设置 `panic_on_oops=1`，自动计算内核模块加载延迟时间。
+> 脚本会自动设置 `panic_on_oops=1`、`oom_score_adj=-1000`（防止泄漏进程被 OOM Killer 提前杀掉），并根据可用内存自动计算内核模块加载延迟时间。支持 Ctrl+C 安全清理。
 
 ### 3.2 手动注入（可精确控制节奏）
 
@@ -155,7 +164,7 @@ nohup ./session-cache-service > /var/log/session-cache-service.log 2>&1 &
 watch -n 5 free -h
 
 # 步骤3: 当空闲内存降到 30% 左右时，加载内核模块加速触发
-sudo insmod hwmon_collector.ko collect_interval=3 alloc_size=524288
+sudo insmod hwmon_collector.ko collect_interval=1 alloc_size=1048576
 
 # 步骤4: 等待系统自然 Panic（或加速：减小 collect_interval）
 ```
@@ -300,7 +309,7 @@ sudo pkill -9 session-cache-service
 
 # 3. 清理文件
 sudo rm -rf /opt/drill2
-sudo rm -f /var/log/session-cache-service.log
+sudo rm -f /var/log/session-cache-service.log /var/log/drill2_insmode.log
 
 # 4. 或直接回滚虚拟机快照
 ```
@@ -346,11 +355,11 @@ crash /usr/lib/debug/lib/modules/$(uname -r)/vmlinux /var/crash/<目录>/vmcore
 
 ## 附录：源代码文件清单
 
-所有源代码位于 `drill2_src/` 目录：
+所有源代码位于仓库根目录：
 
 | 文件 | 说明 |
 |------|------|
-| `mem_leak_service.c` | 用户态内存泄漏程序 |
-| `hwmon_collector.c` | 劣质内核模块（slab泄漏 + 空指针） |
+| `mem_leak_service.c` | 用户态内存泄漏程序（每2秒泄漏128MB，适配500GB服务器） |
+| `hwmon_collector.c` | 劣质内核模块（slab泄漏 + 空指针，默认每秒泄漏1MB） |
 | `Makefile` | 内核模块编译文件 |
-| `inject_fault.sh` | 一键故障注入脚本 |
+| `inject_fault.sh` | 一键故障注入脚本（支持 --fast，自动设置 oom_score_adj） |

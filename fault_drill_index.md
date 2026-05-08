@@ -1,7 +1,7 @@
 # 故障演练方案总目录
 
 > **适用团队**：系统运维 / SRE / 基础设施
-> **目标系统**：FusionOS 测试服务器
+> **目标系统**：FusionOS 测试服务器（500GB 内存，内核 5.10 分支）
 > **总演练时长**：约 3 小时（两场 + 复盘）
 
 ---
@@ -10,8 +10,8 @@
 
 | # | 场景名称 | 难度 | 时长 | 核心技能 |
 |---|----------|------|------|----------|
-| 1 | [D-Bus 级联故障](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/dbus_fault_drill_plan.md) | ⭐⭐⭐⭐ | 30-60 min | systemd 服务依赖、/etc/passwd 修复、用户管理 |
-| 2 | [内存泄漏 + Kernel Panic 复合故障](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/drill2_oom_panic_plan.md) | ⭐⭐⭐⭐⭐ | 60-120 min | OOM 分析、vmcore/crash 分析、内核模块排查 |
+| 1 | [D-Bus 级联故障](dbus_fault_drill_plan.md) | ⭐⭐⭐⭐ | 30-60 min | systemd 服务依赖、/etc/passwd 修复、用户管理 |
+| 2 | [内存泄漏 + Kernel Panic 复合故障](drill2_oom_panic_plan.md) | ⭐⭐⭐⭐⭐ | 60-120 min | OOM 分析、vmcore/crash 分析、内核模块排查 |
 
 ---
 
@@ -52,7 +52,7 @@
 
 | 文件 | 路径 | 说明 |
 |------|------|------|
-| 演练文档 | [dbus_fault_drill_plan.md](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/dbus_fault_drill_plan.md) | 含注入脚本、评分标准、提示卡 |
+| 演练文档 | [dbus_fault_drill_plan.md](dbus_fault_drill_plan.md) | 含注入脚本、评分标准、提示卡 |
 
 > 场景 1 的注入脚本直接内嵌在文档中，无需额外源码文件。
 
@@ -60,11 +60,11 @@
 
 | 文件 | 路径 | 说明 |
 |------|------|------|
-| 演练文档 | [drill2_oom_panic_plan.md](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/drill2_oom_panic_plan.md) | 主文档 |
-| 泄漏程序 | [mem_leak_service.c](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/drill2_src/mem_leak_service.c) | 用户态内存泄漏 |
-| 内核模块 | [hwmon_collector.c](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/drill2_src/hwmon_collector.c) | slab 泄漏 + 空指针 |
-| 编译文件 | [Makefile](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/drill2_src/Makefile) | 内核模块编译 |
-| 注入脚本 | [inject_fault.sh](file:///C:/Users/hthree/.gemini/antigravity/brain/bea46c80-a472-489c-92b2-7c2f8a4606f3/drill2_src/inject_fault.sh) | 一键注入（支持 --fast） |
+| 演练文档 | [drill2_oom_panic_plan.md](drill2_oom_panic_plan.md) | 主文档 |
+| 泄漏程序 | [mem_leak_service.c](mem_leak_service.c) | 用户态内存泄漏 |
+| 内核模块 | [hwmon_collector.c](hwmon_collector.c) | slab 泄漏 + 空指针 |
+| 编译文件 | [Makefile](Makefile) | 内核模块编译 |
+| 注入脚本 | [inject_fault.sh](inject_fault.sh) | 一键注入（支持 --fast） |
 
 ---
 
